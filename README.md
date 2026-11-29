@@ -62,6 +62,8 @@ Observers are never awaited and their failures are swallowed — instrumentation
 
 A client that asks for `application/vnd.double-meh.bundle+jsonl` gets the same parts streamed as their upstreams complete — a `{"v":1}` header line, then one part per line — so a slow upstream stops holding up the fast ones. It costs compression (per-part gzip flushing runs +25% bytes at 10 parts, +57% at 50), so it is client-negotiated rather than automatic: see the [wire format](https://github.com/uhop/double-meh-bundler/wiki/Wire-format#streamed-framing).
 
+`QUERY` parts, reads that carry a body, are opt-in. Pass `methods: ['GET', 'QUERY']`, and the allow-list hook receives each part as its third argument, so it can check the method; a body arrives in wire form (inline, a string, or base64), so a hook that checks it must decode all three. Without the option, a `QUERY` part is refused on its own with a synthetic 405, and the client sends that request directly.
+
 The client side is [double-meh](https://github.com/uhop/double-meh)'s `io.bundle` — transparent batching with per-URL caching, ETag/304 revalidation, and error granularity intact. The wire format (v1) is deliberately library-independent: `application/vnd.double-meh.bundle{-request}+json` envelopes, id-correlated parts echoing their URLs, per-part conditional headers, outer-request auth/cookie propagation, synthetic parts for bundler-side failures, and binary parts riding base64 sorted last to preserve compression locality.
 
 Zero runtime dependencies. ESM. Node ≥ 18 (the code floor: web-standard `fetch`/`Request`/`Response` globals), Bun, Deno; the core also runs wherever a fetch handler does.

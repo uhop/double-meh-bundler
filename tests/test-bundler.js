@@ -638,3 +638,182 @@ test('streaming: protocol guards still answer before any stream opens', async t 
   const empty = await collectLines(await bundler(streamRequest([])));
   t.deepEqual(empty, [{v: 1}], 'an empty bundle streams just the header');
 });
+
+// QUERY parts: refused unless `methods` admits them, then sent upstream with their bodies
+
+const recordingUpstream = seen => async request => {
+  seen.push({
+    method: request.method,
+    url: request.url,
+    type: request.headers.get('content-type'),
+    body: request.body ? await request.text() : null
+  });
+  return json({answered: true});
+};
+
+test('bundler: QUERY parts are refused per part by default', async t => {
+  const seen = [];
+  const bundler = createBundler({isUrlAcceptable: accept, fetch: recordingUpstream(seen)});
+  const doc = await (
+    await bundler(
+      bundleRequest([{id: '1', url: ORIGIN + '/search', method: 'QUERY', body: {q: 'x'}}])
+    )
+  ).json();
+  t.equal(doc.parts[0].status, 405, 'refused');
+  t.ok(doc.parts[0].synthetic, 'synthetically, the cue for a client to send it on its own');
+  t.deepEqual(seen, [], 'nothing went upstream');
+});
+
+test('bundler: methods admits QUERY parts, which carry their bodies upstream', async t => {
+  const seen = [];
+  const bundler = createBundler({
+    isUrlAcceptable: accept,
+    methods: ['GET', 'QUERY'],
+    fetch: recordingUpstream(seen)
+  });
+  const doc = await (
+    await bundler(
+      bundleRequest([
+        {
+          id: 'j',
+          url: ORIGIN + '/search',
+          method: 'QUERY',
+          headers: {'content-type': 'application/json'},
+          body: {q: 'x', limit: 2}
+        },
+        {id: 'i', url: ORIGIN + '/search', method: 'query', body: {q: 'y'}},
+        {
+          id: 's',
+          url: ORIGIN + '/search',
+          method: 'QUERY',
+          headers: {'content-type': 'application/json'},
+          body: '"just a string"'
+        },
+        {
+          id: 't',
+          url: ORIGIN + '/search',
+          method: 'QUERY',
+          headers: {'content-type': 'text/plain'},
+          body: 'name = x'
+        },
+        {
+          id: 'b',
+          url: ORIGIN + '/search',
+          method: 'QUERY',
+          headers: {'content-type': 'application/octet-stream'},
+          body: btoa('\x00\x01\x02'),
+          encoding: 'base64'
+        },
+        {id: 'p', url: ORIGIN + '/search', method: 'POST', body: {q: 'z'}}
+      ])
+    )
+  ).json();
+  t.deepEqual(
+    doc.parts.map(part => [part.id, part.status]),
+    [
+      ['j', 200],
+      ['i', 200],
+      ['s', 200],
+      ['t', 200],
+      ['b', 200],
+      ['p', 405]
+    ],
+    'the QUERY parts answered, in any case; POST is still refused'
+  );
+  t.deepEqual(doc.parts[0].body, {answered: true}, 'the answer rides inline as usual');
+  const byBody = Object.fromEntries(seen.map(one => [one.body, one]));
+  t.ok(
+    seen.every(one => one.method === 'QUERY'),
+    'every upstream request is a QUERY'
+  );
+  t.equal(byBody['{"q":"x","limit":2}']?.type, 'application/json', 'inline JSON, re-serialized');
+  t.equal(byBody['{"q":"y"}']?.type, 'application/json', 'inline JSON defaults its type');
+  t.ok(byBody['"just a string"'], 'a JSON string rides as its own text');
+  t.equal(byBody['name = x']?.type, 'text/plain', 'text as is, with its type');
+  t.ok(byBody['\x00\x01\x02'], 'base64 decoded to its bytes');
+});
+
+test('bundler: isUrlAcceptable sees the part, before its body is decoded', async t => {
+  const seen = [];
+  const calls = [];
+  const bundler = createBundler({
+    isUrlAcceptable: (url, request, part) => {
+      calls.push(part?.id);
+      return part.method !== 'QUERY' || !url.endsWith('/admin');
+    },
+    methods: ['GET', 'QUERY'],
+    fetch: recordingUpstream(seen)
+  });
+  const doc = await (
+    await bundler(
+      bundleRequest([
+        {id: 'a', url: ORIGIN + '/admin', method: 'QUERY', body: '%%%', encoding: 'base64'},
+        {id: 'g', url: ORIGIN + '/admin'},
+        {id: 'x', url: ORIGIN + '/search', method: 'QUERY', body: '%%%', encoding: 'base64'}
+      ])
+    )
+  ).json();
+  t.deepEqual(calls, ['a', 'g', 'x'], 'the hook gets each part');
+  t.deepEqual(
+    doc.parts.map(part => [part.id, part.status]),
+    [
+      ['a', 403],
+      ['g', 200],
+      ['x', 400]
+    ],
+    'refused by the hook before the bad body mattered; a bad body on an accepted URL is a 400'
+  );
+  t.ok(doc.parts[2].synthetic, 'the undecodable body is a synthetic part');
+  t.deepEqual(
+    seen.map(one => one.method),
+    ['GET'],
+    'only the GET part went upstream'
+  );
+});
+
+test('bundler: methods may name only GET and QUERY', t => {
+  for (const methods of [['GET', 'POST'], ['PUT'], 'QUERY', [1]]) {
+    try {
+      createBundler({isUrlAcceptable: accept, methods});
+      t.fail('accepted ' + JSON.stringify(methods));
+    } catch (error) {
+      t.ok(error instanceof TypeError, 'TypeError for ' + JSON.stringify(methods));
+    }
+  }
+  t.ok(createBundler({isUrlAcceptable: accept, methods: ['query']}), 'any case');
+});
+
+test('bundler: one QUERY body in any of its three wire forms reaches the upstream as one text', async t => {
+  const seen = [];
+  const hookSaw = [];
+  const bundler = createBundler({
+    isUrlAcceptable: (url, request, part) => {
+      hookSaw.push(typeof part.body);
+      return true;
+    },
+    methods: ['GET', 'QUERY'],
+    fetch: recordingUpstream(seen)
+  });
+  const text = '{"admin":true}';
+  const json = {'content-type': 'application/json'};
+  await bundler(
+    bundleRequest([
+      {id: 'v', url: ORIGIN + '/q', method: 'QUERY', headers: json, body: {admin: true}},
+      {id: 's', url: ORIGIN + '/q', method: 'QUERY', headers: json, body: text},
+      {
+        id: 'b',
+        url: ORIGIN + '/q',
+        method: 'QUERY',
+        headers: json,
+        body: btoa(text),
+        encoding: 'base64'
+      }
+    ])
+  );
+  t.deepEqual(
+    seen.map(one => one.body),
+    [text, text, text],
+    'the upstream cannot tell the three apart'
+  );
+  t.deepEqual(hookSaw, ['object', 'string', 'string'], 'while the hook sees each in its wire form');
+});

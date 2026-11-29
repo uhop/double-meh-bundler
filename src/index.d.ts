@@ -8,8 +8,15 @@ export type FetchHandler = (request: Request) => Promise<Response>;
 export interface RequestPart {
   id?: string | number;
   url: string;
+  /** `GET` by default; `QUERY` only where `methods` admits it. Any other is a synthetic 405. */
   method?: string;
   headers?: Record<string, string>;
+  /**
+   * A `QUERY` part's body, encoded as a response part's: an inline value is JSON, a string is
+   * the body's text, and with `encoding: 'base64'` a string is its bytes.
+   */
+  body?: unknown;
+  encoding?: 'base64';
 }
 
 /** A part as it ships in the response envelope. */
@@ -38,8 +45,19 @@ export interface PartContext {
 }
 
 export interface BundlerOptions {
-  /** The allow-list — the security boundary. Required; there is no default. */
-  isUrlAcceptable: (url: string, request: Request) => boolean;
+  /**
+   * The allow-list — the security boundary. Required; there is no default. `part` is the part
+   * as the client sent it, so a hook can check a `QUERY` part's method. Its `body` is in wire
+   * form: the same content can arrive as an inline value, a string, or base64, and the upstream
+   * receives the same bytes from each, so a hook that checks the body must decode all three.
+   */
+  isUrlAcceptable: (url: string, request: Request, part: RequestPart) => boolean;
+  /**
+   * The part methods served. `QUERY` is opt-in: it widens what the allow-list admits from
+   * fetching a URL to sending a body to it. Only `GET` and `QUERY`, the safe reads, may be
+   * named. Default: `['GET']`.
+   */
+  methods?: readonly string[];
   /** Maps public part URLs to internal ones. Default: identity. */
   resolveUrl?: (url: string) => string;
   /** The upstream fetch — injectable for tests, mocks, and in-process serving. Default: `globalThis.fetch`. */

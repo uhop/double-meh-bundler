@@ -5,7 +5,15 @@ export const BUNDLE_MIME = 'application/vnd.double-meh.bundle+json';
 export const BUNDLE_JSONL_MIME = 'application/vnd.double-meh.bundle+jsonl';
 
 // the whitelist that rides per part; auth/cookies propagate from the outer request only
-const PART_HEADERS = ['accept', 'accept-language', 'if-none-match', 'if-modified-since'];
+const PART_HEADERS = [
+  'accept',
+  'accept-language',
+  'if-none-match',
+  'if-modified-since',
+  'content-type'
+];
+// the safe reads: retrying a whole envelope is safe only while every part is one
+const PART_METHODS = new Set(['GET', 'QUERY']);
 const PROPAGATED = ['authorization', 'cookie'];
 // wire-form, hop-by-hop, and cookie-setting headers never ride inside part JSON
 const STRIPPED = new Set([
@@ -53,6 +61,15 @@ const notify = (hook, ...args) => {
   } catch {}
 };
 
+// an inline string is text, an inline value is JSON, and base64 is bytes, as in a response part
+const partBody = part => {
+  if (part.body == null) return undefined;
+  if (part.encoding === 'base64') {
+    return Uint8Array.from(atob(String(part.body)), c => c.charCodeAt(0));
+  }
+  return typeof part.body === 'string' ? part.body : JSON.stringify(part.body);
+};
+
 const toBase64 = buffer => {
   const bytes = new Uint8Array(buffer);
   let binary = '';
@@ -70,6 +87,7 @@ export const createBundler = (options = {}) => {
     maxRequests = 20,
     partTimeout = 10000,
     streaming = true,
+    methods = ['GET'],
     onBundleStart,
     onBundleFinish,
     onItemFinish,
@@ -81,6 +99,15 @@ export const createBundler = (options = {}) => {
       'double-meh-bundler: isUrlAcceptable is required — the allow-list is the security boundary'
     );
   }
+  if (
+    !Array.isArray(methods) ||
+    !methods.every(method => typeof method === 'string' && PART_METHODS.has(method.toUpperCase()))
+  ) {
+    throw new TypeError(
+      'double-meh-bundler: methods may name only GET and QUERY, the reads a bundle can carry'
+    );
+  }
+  const allowed = new Set(methods.map(method => method.toUpperCase()));
   // a mistyped hook name is silently inert otherwise
   const hooks = {onBundleStart, onBundleFinish, onItemFinish, processResult, processBundle};
   for (const [name, hook] of Object.entries(hooks)) {
@@ -92,11 +119,20 @@ export const createBundler = (options = {}) => {
   const runPart = async (part, request) => {
     const url = String(part.url || '');
     if (!url) return synthetic(part, url, 400, 'the part has no url');
-    if ((part.method || 'GET').toUpperCase() !== 'GET') {
-      return synthetic(part, url, 405, 'only GET parts are supported');
+    const method = String(part.method || 'GET').toUpperCase();
+    if (!allowed.has(method)) {
+      return synthetic(part, url, 405, 'method not allowed in a part: ' + method);
     }
-    if (!isUrlAcceptable(url, request))
+    if (!isUrlAcceptable(url, request, part))
       return synthetic(part, url, 403, 'unacceptable URL: ' + url);
+    let payload;
+    if (method !== 'GET') {
+      try {
+        payload = partBody(part);
+      } catch {
+        return synthetic(part, url, 400, 'undecodable part body');
+      }
+    }
     let target;
     try {
       target = new URL(resolveUrl(url), request.url);
@@ -115,6 +151,10 @@ export const createBundler = (options = {}) => {
       const value = request.headers.get(name);
       if (value) headers.set(name, value);
     }
+    const inlineJson = typeof part.body !== 'string' && !part.encoding;
+    if (payload !== undefined && inlineJson && !headers.has('content-type')) {
+      headers.set('content-type', 'application/json');
+    }
     let response;
     try {
       const signal = AbortSignal.timeout(partTimeout);
@@ -126,10 +166,14 @@ export const createBundler = (options = {}) => {
           signal.removeEventListener('abort', onAbort);
           fn(value);
         };
-        Promise.resolve(upstream(new Request(target, {headers, signal, redirect: 'follow'}))).then(
-          settle(resolve),
-          settle(reject)
-        );
+        const init = {
+          method,
+          headers,
+          body: payload,
+          signal,
+          redirect: /** @type {const} */ ('follow')
+        };
+        Promise.resolve(upstream(new Request(target, init))).then(settle(resolve), settle(reject));
       });
     } catch (error) {
       const timedOut = error && (error.name === 'TimeoutError' || error.name === 'AbortError');

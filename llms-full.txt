@@ -18,7 +18,8 @@ Platform-pure — no `node:` imports; runs in service workers and edge runtimes 
 
 Options (`BundlerOptions`):
 
-- `isUrlAcceptable: (url: string, request: Request) => boolean` — REQUIRED, no default; the constructor throws a TypeError without it. The allow-list is the security boundary: a part with an unacceptable URL becomes a synthetic 403 part, the bundle proceeds.
+- `isUrlAcceptable: (url: string, request: Request, part: RequestPart) => boolean` — REQUIRED, no default; the constructor throws a TypeError without it. The allow-list is the security boundary: a part with an unacceptable URL becomes a synthetic 403 part, the bundle proceeds. `part` is the part as the client sent it (`method`, `body`, `headers`). Its `body` is in wire form: the same content can arrive inline, as a string, or as base64 (`encoding: 'base64'`), and all three reach the upstream as the same bytes, so a hook that checks a body must decode all three. The hook runs before the body is decoded.
+- `methods?: readonly string[]` — the part methods served. Default `['GET']`. Add `'QUERY'` to serve QUERY parts, which carry a body: that widens the allow-list's question from "may I fetch this URL" to "may I send this body to this URL". Only `GET` and `QUERY` (the safe reads, which keep the envelope retry-safe) may be named, in any case; anything else throws a TypeError at construction.
 - `resolveUrl?: (url: string) => string` — maps public part URLs to internal ones (e.g. `/api/x` → `http://api.internal:8080/api/x`). Default: identity. The result resolves against the bundler request's own URL, so relative outputs work.
 - `fetch?: (request: Request) => Response | Promise<Response>` — the upstream fetch. Default `globalThis.fetch`. Inject for tests, mocks, or in-process serving.
 - `maxRequests?: number` — hard cap on parts per bundle; above it the whole request is refused with 400 problem+json. Default 20.
@@ -44,7 +45,7 @@ Handler behavior:
 - Methods: PUT and POST accepted; anything else → 405 with `Allow: PUT, POST`.
 - Body must parse as JSON with `{v: 1, parts: []}` — otherwise 400 problem+json (`malformed bundle request body` / `not a v1 bundle request`).
 - Empty `parts` → valid no-op: `{v: 1, parts: []}`.
-- Sub-requests: GET only (non-GET parts → synthetic 405 part); headers from the part's whitelist (`accept`, `accept-language`, `if-none-match`, `if-modified-since`, case-insensitive) plus `authorization`/`cookie` propagated from the outer request; `redirect: 'follow'`.
+- Sub-requests: GET by default; a part whose method `methods` doesn't admit → synthetic 405 part. A QUERY part (where admitted) is sent as a QUERY with its decoded body: an inline value is JSON (`content-type` defaults to `application/json`), a string is the body's text, `encoding: "base64"` is bytes; an undecodable body → synthetic 400. Headers from the part's whitelist (`accept`, `accept-language`, `if-none-match`, `if-modified-since`, `content-type`, case-insensitive) plus `authorization`/`cookie` propagated from the outer request; `redirect: 'follow'`.
 - Parts echo their request `url` (the client's cache identity), never the redirected final URL.
 - Part response headers ride minus wire-form/hop-by-hop/cookie-setting ones (`content-encoding`, `content-length`, `connection`, `keep-alive`, `transfer-encoding`, `upgrade`, `te`, `trailer`, `set-cookie`).
 - Part bodies: JSON content types ride inline (parsed); `text/*` as strings; anything else as base64 with `encoding: "base64"`; 204/304 parts carry no body. Binary (base64) parts sort last — stable sort — so text parts stay contiguous in one compression window.
@@ -113,8 +114,13 @@ Streamed responses (`application/vnd.double-meh.bundle+jsonl`):
 Request (`application/vnd.double-meh.bundle-request+json`):
 
 ```json
-{"v": 1, "parts": [{"id": "a", "url": "/api/users/42", "method": "GET", "headers": {"accept": "application/json", "if-none-match": "\"v7\""}}]}
+{"v": 1, "parts": [
+  {"id": "a", "url": "/api/users/42", "method": "GET", "headers": {"accept": "application/json", "if-none-match": "\"v7\""}},
+  {"id": "b", "url": "/api/products/search", "method": "QUERY", "headers": {"content-type": "application/json"}, "body": {"category": "audio"}}
+]}
 ```
+
+A QUERY part is additive within v1: a bundler that doesn't serve QUERY answers it with a synthetic 405, which tells the client to send that request on its own. A JSON body whose value is a string rides as its raw text (an inline string means text).
 
 Response (`application/vnd.double-meh.bundle+json`):
 
@@ -132,7 +138,7 @@ Rules: correlation by client-assigned `id` (never order); parts always echo `url
 
 - 405 + `Allow: PUT, POST` — wrong method on the bundler endpoint.
 - 400 `application/problem+json` — malformed body, unknown version, too many parts.
-- Per-part synthetic statuses: 400 (no/unresolvable url), 403 (allow-list), 405 (non-GET), 502 (upstream failure/bad JSON), 504 (timeout).
+- Per-part synthetic statuses: 400 (no/unresolvable url, undecodable body), 403 (allow-list), 405 (a method `methods` doesn't admit), 502 (upstream failure/bad JSON), 504 (timeout).
 
 ## License
 
