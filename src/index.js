@@ -195,8 +195,11 @@ export const createBundler = (options = {}) => {
     if (response.status !== 204 && response.status !== 304) {
       const type = headersOut['content-type'] || '';
       if (jsonRe.test(type)) {
+        const text = await response.text();
         try {
-          body = await response.json();
+          // an inline string means text to every decoder, so a JSON string rides as its raw text
+          const value = JSON.parse(text);
+          body = typeof value === 'string' ? text : value;
         } catch (error) {
           return synthetic(part, url, 502, 'invalid JSON from upstream: ' + error.message);
         }

@@ -844,3 +844,48 @@ test('bundler: the hook and the upstream see one QUERY body the same, in any wir
     'and the hook sees those same bytes, with no encoding left'
   );
 });
+
+// how a client turns a part back into a body: an inline string is the text, a value is JSON
+const decodedLikeAClient = part =>
+  typeof part.body === 'string' ? part.body : JSON.stringify(part.body);
+
+test('bundler: a JSON answer that is a bare string rides as its own text', async t => {
+  const bundler = createBundler({
+    isUrlAcceptable: accept,
+    fetch: upstreamOf({
+      '/s': () => json('just a string'),
+      '/o': () => json({name: 'o'})
+    })
+  });
+  const parts = [
+    {id: 's', url: ORIGIN + '/s'},
+    {id: 'o', url: ORIGIN + '/o'}
+  ];
+  const buffered = (await (await bundler(bundleRequest(parts))).json()).parts;
+  const [, ...streamed] = await collectLines(await bundler(streamRequest(parts)));
+  for (const [label, result] of [
+    ['buffered', buffered],
+    ['streamed', streamed]
+  ]) {
+    const byId = Object.fromEntries(result.map(part => [part.id, part]));
+    t.equal(byId.s.body, '"just a string"', 'the string answer is its JSON text, ' + label);
+    t.equal(
+      JSON.parse(decodedLikeAClient(byId.s)),
+      'just a string',
+      'which a client decodes back to the string, ' + label
+    );
+    t.deepEqual(byId.o.body, {name: 'o'}, 'other JSON still rides inline, ' + label);
+  }
+});
+
+test('bundler: a JSON answer that is not JSON is a synthetic 502', async t => {
+  const bundler = createBundler({
+    isUrlAcceptable: accept,
+    fetch: () => new Response('not json', {headers: {'content-type': 'application/json'}})
+  });
+  const [part] = (await (await bundler(bundleRequest([{id: 'x', url: ORIGIN + '/x'}]))).json())
+    .parts;
+  t.equal(part.status, 502, 'a 502');
+  t.ok(part.synthetic, 'synthetic, since the answer never decoded');
+  t.ok(/invalid JSON from upstream/.test(part.body), 'and says why');
+});
