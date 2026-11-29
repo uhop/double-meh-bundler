@@ -2,11 +2,14 @@ import test from 'tape-six';
 import {createServer} from 'node:http';
 import {createGunzip, gunzipSync} from 'node:zlib';
 
-import {createBundler} from '../src/index.js';
+import {createBundler, BUNDLE_MIME} from '../src/index.js';
 import {toNodeHandler} from '../src/node.js';
 
 const json = data =>
   new Response(JSON.stringify(data), {headers: {'content-type': 'application/json'}});
+
+// BUNDLE_MIME is a string prefix of the jsonl type, so only the essence tells them apart
+const essence = type => (type || '').split(';')[0].trim();
 
 const withServer = async (handler, run) => {
   const server = createServer(handler);
@@ -37,8 +40,9 @@ test('node adapter: a bundle round-trips over real HTTP', async t => {
       body: DOC
     });
     t.equal(response.status, 200, 'ok');
-    t.ok(
-      response.headers.get('content-type').startsWith('application/vnd.double-meh.bundle+json'),
+    t.equal(
+      essence(response.headers.get('content-type')),
+      BUNDLE_MIME,
       'bundle MIME crossed the wire'
     );
     const doc = await response.json();

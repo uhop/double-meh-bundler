@@ -71,7 +71,7 @@ test('bundler: happy path — inline JSON parts, ids and urls echoed', async t =
     ])
   );
   t.equal(response.status, 200, 'ok');
-  t.ok(response.headers.get('content-type').startsWith(BUNDLE_MIME), 'bundle MIME');
+  t.equal(response.headers.get('content-type'), BUNDLE_MIME, 'bundle MIME');
   t.equal(response.headers.get('cache-control'), 'no-store', 'the envelope is never cacheable');
   const doc = await response.json();
   t.equal(doc.v, 1, 'v1');
@@ -152,7 +152,7 @@ test('bundler: protocol guards — method, body, version, size', async t => {
   const bundler = createBundler({isUrlAcceptable: accept, fetch: () => json({}), maxRequests: 2});
   const get = await bundler(new Request('https://edge.example.com/bundle'));
   t.equal(get.status, 405, 'GET refused');
-  t.equal(get.headers.get('allow'), 'PUT, POST', 'with Allow');
+  t.equal(get.headers.get('allow'), 'PUT, POST, QUERY', 'with Allow');
   const bad = await bundler(
     new Request('https://edge.example.com/bundle', {method: 'PUT', body: 'not json'})
   );
@@ -168,6 +168,23 @@ test('bundler: protocol guards — method, body, version, size', async t => {
   t.equal(big.status, 400, 'oversized bundle refused');
   const empty = await (await bundler(bundleRequest([]))).json();
   t.deepEqual(empty, {v: 1, parts: []}, 'an empty bundle is a valid no-op');
+});
+
+test('bundler: a bundle request may be a QUERY, buffered or streamed', async t => {
+  const bundler = createBundler({isUrlAcceptable: accept, fetch: () => json({ok: true})});
+  const query = (accept = BUNDLE_MIME) =>
+    new Request('https://edge.example.com/bundle', {
+      method: 'QUERY',
+      headers: {'content-type': 'application/vnd.double-meh.bundle-request+json', accept},
+      body: JSON.stringify({v: 1, parts: [{id: 'a', url: ORIGIN + '/a'}]})
+    });
+  const buffered = await bundler(query());
+  t.equal(buffered.headers.get('content-type'), BUNDLE_MIME, 'answered with an envelope');
+  const doc = await buffered.json();
+  t.deepEqual(doc.parts[0].body, {ok: true}, 'its part served');
+  const [header, part] = await collectLines(await bundler(query(BUNDLE_JSONL_MIME)));
+  t.deepEqual(header, {v: 1}, 'a streamed QUERY bundle opens with the header line');
+  t.deepEqual(part.body, {ok: true}, 'and serves its part');
 });
 
 test('bundler: binary parts ride base64 and sort last', async t => {
@@ -597,7 +614,7 @@ test('streaming: only an exact jsonl Accept opts in', async t => {
     fetch: upstreamOf({'/a': () => json({name: 'a'})})
   });
   const plain = await bundler(bundleRequest([{id: 'x', url: ORIGIN + '/a'}]));
-  t.ok(plain.headers.get('content-type').startsWith(BUNDLE_MIME), 'no Accept → buffered json');
+  t.equal(plain.headers.get('content-type'), BUNDLE_MIME, 'no Accept → buffered json');
   // BUNDLE_MIME is a string prefix of BUNDLE_JSONL_MIME: a +json Accept must not opt in
   const jsonOnly = await bundler(
     bundleRequest([{id: 'x', url: ORIGIN + '/a'}], {headers: {accept: BUNDLE_MIME}})

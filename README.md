@@ -64,6 +64,8 @@ A client that asks for `application/vnd.double-meh.bundle+jsonl` gets the same p
 
 `QUERY` parts, reads that carry a body, are opt-in. Pass `methods: ['GET', 'QUERY']`, and the allow-list hook receives each part as its third argument, with its body decoded to the bytes the upstream will receive, so one check covers a body in any of its wire forms. Without the option, a `QUERY` part is refused on its own with a synthetic 405, and the client sends that request directly.
 
+The bundle request itself can be a `PUT`, a `POST`, or a `QUERY`, and any other verb gets a 405. The double-meh client sends a `PUT` unless `io.bundle.method` names another verb. A route that matches one verb, like the Express line in the preceding example, passes only that verb to the handler, so route each verb your clients send.
+
 The client side is [double-meh](https://github.com/uhop/double-meh)'s `io.bundle` — transparent batching with per-URL caching, ETag/304 revalidation, and error granularity intact. The wire format (v1) is deliberately library-independent: `application/vnd.double-meh.bundle{-request}+json` envelopes, id-correlated parts echoing their URLs, per-part conditional headers, outer-request auth/cookie propagation, synthetic parts for bundler-side failures, and binary parts riding base64 sorted last to preserve compression locality.
 
 Zero runtime dependencies. ESM. Node ≥ 18 (the code floor: web-standard `fetch`/`Request`/`Response` globals), Bun, Deno; the core also runs wherever a fetch handler does.

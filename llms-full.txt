@@ -42,7 +42,7 @@ Hook contract:
 
 Handler behavior:
 
-- Methods: PUT and POST accepted; anything else → 405 with `Allow: PUT, POST`.
+- Methods: PUT, POST, and QUERY accepted, whichever the client sends (double-meh's `io.bundle.method`, PUT by default); anything else → bodyless 405 with `Allow: PUT, POST, QUERY`. This is the bundle request's own verb, separate from `methods`, which governs the parts.
 - Body must parse as JSON with `{v: 1, parts: []}` — otherwise 400 problem+json (`malformed bundle request body` / `not a v1 bundle request`).
 - Empty `parts` → valid no-op: `{v: 1, parts: []}`.
 - Sub-requests: GET by default; a part whose method `methods` doesn't admit → synthetic 405 part. A QUERY part (where admitted) is sent as a QUERY with its decoded body: an inline value is JSON (`content-type` defaults to `application/json`), a string is the body's text, `encoding: "base64"` is bytes; an undecodable body → synthetic 400. Headers from the part's whitelist (`accept`, `accept-language`, `if-none-match`, `if-modified-since`, `content-type`, case-insensitive) plus `authorization`/`cookie` propagated from the outer request; `redirect: 'follow'`.
@@ -104,7 +104,7 @@ Streamed responses (`application/vnd.double-meh.bundle+jsonl`):
 - Negotiated by the client naming the type in `Accept`; matching is an exact essence comparison per entry, because `BUNDLE_MIME` is a string prefix of `BUNDLE_JSONL_MIME` and a `startsWith` test would confuse them. Exported as `BUNDLE_JSONL_MIME`.
 - Framing: line 1 is the envelope header `{"v":1}`; every later line is exactly one part in the unchanged v1 part shape. `v` stays 1 — the framing changed, not the parts — and the content type is what distinguishes the two forms.
 - Parts are written as their upstreams complete, so they arrive in completion order rather than request order; correlation is by `id`, which the format has always required. Base64 parts are still held to the end of the stream (text-first locality outranks early binary delivery).
-- Protocol guards (405, 400) answer before any stream opens, so an error is always a normal buffered `problem+json` response.
+- Protocol guards (405, 400) answer before any stream opens, so an error is always a normal buffered response: a bodyless 405, or a `problem+json` 400.
 - Hooks: `processResult` applies before a part is written; `onItemFinish` fires per written part; `onBundleFinish` fires after the last line with the parts in shipped order. `processBundle` cannot apply to a stream and therefore disables streaming rather than being skipped — a configured transform may be redacting, so silently dropping it would be worse than not streaming.
 - A part that cannot be serialized (a `processResult` returning something with a cycle) becomes a synthetic 500 line rather than breaking the stream.
 - Compression: per-part flushing is required for parts to actually arrive early, and costs +25% bytes at 10 parts / +57% at 50 versus one-shot gzip of the buffered envelope. The node adapter switches to `Z_SYNC_FLUSH` automatically for `+jsonl` responses; Koa users must pass `{gzip: {flush: constants.Z_SYNC_FLUSH}}` to `koa-compress`.
@@ -136,7 +136,7 @@ Rules: correlation by client-assigned `id` (never order); parts always echo `url
 
 ## Errors
 
-- 405 + `Allow: PUT, POST` — wrong method on the bundler endpoint.
+- 405 + `Allow: PUT, POST, QUERY`, no body — wrong method on the bundler endpoint.
 - 400 `application/problem+json` — malformed body, unknown version, too many parts.
 - Per-part synthetic statuses: 400 (no/unresolvable url, undecodable body), 403 (allow-list), 405 (a method `methods` doesn't admit), 502 (upstream failure/bad JSON), 504 (timeout).
 

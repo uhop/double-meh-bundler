@@ -14,6 +14,8 @@ const PART_HEADERS = [
 ];
 // the safe reads: retrying a whole envelope is safe only while every part is one
 const PART_METHODS = new Set(['GET', 'QUERY']);
+// the verbs a bundle request rides; the client picks one per deployment
+const BUNDLE_METHODS = ['PUT', 'POST', 'QUERY'];
 const PROPAGATED = ['authorization', 'cookie'];
 // wire-form, hop-by-hop, and cookie-setting headers never ride inside part JSON
 const STRIPPED = new Set([
@@ -292,10 +294,10 @@ export const createBundler = (options = {}) => {
   };
 
   return async request => {
-    if (request.method !== 'PUT' && request.method !== 'POST') {
+    if (!BUNDLE_METHODS.includes(request.method)) {
       return new Response(null, {
         status: 405,
-        headers: {allow: 'PUT, POST', 'cache-control': 'no-store'}
+        headers: {allow: BUNDLE_METHODS.join(', '), 'cache-control': 'no-store'}
       });
     }
     let doc;

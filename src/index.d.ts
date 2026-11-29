@@ -71,7 +71,8 @@ export interface BundlerOptions {
   /**
    * The part methods served. `QUERY` is opt-in: it widens what the allow-list admits from
    * fetching a URL to sending a body to it. Only `GET` and `QUERY`, the safe reads, may be
-   * named. Default: `['GET']`.
+   * named. Default: `['GET']`. The bundle request's own verb is separate: `PUT`, `POST`, and
+   * `QUERY` are always accepted.
    */
   methods?: readonly string[];
   /** Maps public part URLs to internal ones. Default: identity. */
