@@ -72,6 +72,7 @@ Zero runtime dependencies. ESM. Node ≥ 18 (the code floor: the web-standard `f
 
 ## Release history
 
+- 1.1.0 _`QUERY` parts behind the new `methods` option, `QUERY` bundle requests, and a fix for JSON answers that are bare strings._
 - 1.0.0 _The initial release: a fetch-handler core with `node:http`/Express and Koa adapters, instrumentation and transform hooks, and streamed `…bundle+jsonl` bundles._
 
 See the [release notes](https://github.com/uhop/double-meh-bundler/wiki/Release-notes) for the

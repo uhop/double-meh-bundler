@@ -39,7 +39,8 @@ The full gate before shipping: `lint` + `ts-check` + `js-check` + tests on Node,
   types may appear in `.d.ts` sidecars only. Frameworks appear as devDependencies solely for
   conformance tests — as does `double-meh` itself, the reference client (see Testing).
 - **The allow-list (`isUrlAcceptable`) is the security boundary** — required, no default,
-  never weaken it.
+  never weaken it. It sees a `QUERY` body decoded to the bytes the upstream will receive; never
+  hand it one wire form of a body (inline, string, or base64) to check.
 - **Observer hooks never change behavior** — `onBundleStart`/`onItemFinish`/`onBundleFinish` stay
   unawaited with their failures swallowed; anything that may alter the response is a transform
   (`processResult`/`processBundle`) and says so. Never await an observer to "make it reliable".
@@ -63,4 +64,5 @@ The full gate before shipping: `lint` + `ts-check` + `js-check` + tests on Node,
   catches up on the next `double-meh` release. For unreleased cross-repo work, drive the two
   packages from a throwaway script instead of relaxing this to a path dependency.
 - Keep the error-path coverage: synthetic parts (allow-list refusal, upstream failure, timeout,
-  non-GET), protocol guards (method/body/version/size), header stripping, base64 sort order.
+  a method `methods` doesn't admit, an undecodable body), protocol guards (method/body/version/size),
+  header stripping, base64 sort order.

@@ -28,7 +28,13 @@ double-meh-bundler
   `node:http` and Express. Adapters convert shapes; they never import frameworks.
 - **Security**: `isUrlAcceptable` (required allow-list) + `resolveUrl` (public → internal mapping);
   auth/cookie propagate from the outer request only; `maxRequests` caps the fan-out;
-  `partTimeout` turns hung upstreams into synthetic 504 parts.
+  `partTimeout` turns hung upstreams into synthetic 504 parts. `methods` opts `QUERY` parts in,
+  which widens what the allow-list approves from fetching a URL to sending a body; the hook sees
+  each part with its body decoded to the bytes the upstream will receive, so one check covers
+  every wire form.
+- **Verbs**: the bundle request rides `PUT`, `POST`, or `QUERY` (anything else is a bodyless 405);
+  parts are `GET` by default and `QUERY` where `methods` admits it, and any other part method is a
+  synthetic 405 part.
 - **Envelope rules**: outer response is `Cache-Control: no-store` (parts carry their own cache
   headers); wire-form and cookie-setting headers are stripped from parts; JSON bodies ride inline,
   text as strings, binary as base64 **sorted last** (compression-window locality); per-part

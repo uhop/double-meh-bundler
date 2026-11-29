@@ -1,6 +1,6 @@
 # double-meh-bundler
 
-> Server side of the double-meh bundle protocol: accepts one bundled request (many GETs in one PUT), fans out to backend services, returns every response together — in one compressed envelope, or as a `+jsonl` stream of parts flushed as upstreams complete when the client negotiates it. The core is a web-standard fetch handler `(Request) => Promise<Response>`; framework adapters are thin, dependency-free subpaths. Zero runtime dependencies, ESM-only, Node >= 18 / Bun / Deno; the core also runs in service workers and edge runtimes.
+> Server side of the double-meh bundle protocol: accepts one bundled request (many reads in one request), fans out to backend services, returns every response together — in one compressed envelope, or as a `+jsonl` stream of parts flushed as upstreams complete when the client negotiates it. The core is a web-standard fetch handler `(Request) => Promise<Response>`; framework adapters are thin, dependency-free subpaths. Zero runtime dependencies, ESM-only, Node >= 18 / Bun / Deno; the core also runs in service workers and edge runtimes.
 
 ## Install
 
