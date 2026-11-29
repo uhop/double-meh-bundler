@@ -219,6 +219,14 @@ const QUERIES = [
     sent: Buffer.from('name = z')
   },
   {
+    label: 'untyped text',
+    body: 'name = u',
+    options: {},
+    type: 'text/plain;charset=UTF-8',
+    sent: Buffer.from('name = u'),
+    untypedString: true
+  },
+  {
     label: 'bytes',
     body: new Uint8Array([0, 1, 2, 255]),
     options: {headers: {'Content-Type': 'application/octet-stream'}},
@@ -226,6 +234,12 @@ const QUERIES = [
     sent: Buffer.from([0, 1, 2, 255])
   }
 ];
+
+// the Fetch standard types a string body text/plain;charset=UTF-8; Bun's fetch sends it untyped
+// (oven-sh/bun#17085)
+const fetchTypesStrings =
+  new Request('http://localhost/', {method: 'POST', body: 'x'}).headers.get('content-type') !==
+  null;
 
 for (const streaming of [false, true]) {
   const framing = streaming ? 'streamed' : 'buffered';
@@ -252,6 +266,10 @@ for (const streaming of [false, true]) {
             {method: 'QUERY', type: query.type, body: query.sent.toString('base64')},
             query.label + ': the upstream got the bytes and the type'
           );
+          if (query.untypedString && !fetchTypesStrings) {
+            t.skipTest(query.label + ": this runtime's fetch sends a string body untyped");
+            continue;
+          }
           const direct = await io.query(url, query.body, {
             ...query.options,
             bundle: false,

@@ -160,9 +160,12 @@ export const createBundler = (options = {}) => {
       const value = request.headers.get(name);
       if (value) headers.set(name, value);
     }
-    const inlineJson = typeof part.body !== 'string' && !part.encoding;
-    if (payload !== undefined && inlineJson && !headers.has('content-type')) {
-      headers.set('content-type', 'application/json');
+    // the payload is bytes, which fetch leaves untyped: name what a direct request would carry
+    if (payload !== undefined && !part.encoding && !headers.has('content-type')) {
+      headers.set(
+        'content-type',
+        typeof part.body === 'string' ? 'text/plain;charset=UTF-8' : 'application/json'
+      );
     }
     let response;
     try {

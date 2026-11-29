@@ -713,6 +713,7 @@ test('bundler: methods admits QUERY parts, which carry their bodies upstream', a
           headers: {'content-type': 'text/plain'},
           body: 'name = x'
         },
+        {id: 'u', url: ORIGIN + '/search', method: 'QUERY', body: 'name = u'},
         {
           id: 'b',
           url: ORIGIN + '/search',
@@ -732,6 +733,7 @@ test('bundler: methods admits QUERY parts, which carry their bodies upstream', a
       ['i', 200],
       ['s', 200],
       ['t', 200],
+      ['u', 200],
       ['b', 200],
       ['p', 405]
     ],
@@ -747,6 +749,11 @@ test('bundler: methods admits QUERY parts, which carry their bodies upstream', a
   t.equal(byBody['{"q":"y"}']?.type, 'application/json', 'inline JSON defaults its type');
   t.ok(byBody['"just a string"'], 'a JSON string rides as its own text');
   t.equal(byBody['name = x']?.type, 'text/plain', 'text as is, with its type');
+  t.equal(
+    byBody['name = u']?.type,
+    'text/plain;charset=UTF-8',
+    'untyped text gets the type the Fetch standard gives a string body'
+  );
   t.ok(byBody['\x00\x01\x02'], 'base64 decoded to its bytes');
 });
 
