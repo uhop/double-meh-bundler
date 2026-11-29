@@ -23,7 +23,7 @@ Bun.serve({fetch: bundler}); // or Deno.serve(bundler), or any Request → Respo
 
 `createBundler(options)` → fetch handler. Options:
 
-- `isUrlAcceptable(url, request, part)` — required allow-list; unacceptable parts become synthetic 403 parts. `part` is the part as sent; its `body` is in wire form (inline, string, or base64, all sent upstream as the same bytes), so a hook that checks a body must decode all three.
+- `isUrlAcceptable(url, request, part)` — required allow-list; unacceptable parts become synthetic 403 parts. `part` (a `CheckedPart`) has its body decoded: a QUERY part's `body` is a `Uint8Array` of the bytes the upstream will receive, whatever wire form they arrived in (inline, string, or base64), so one check covers all three. The body is decoded before the hook, so an undecodable one is a synthetic 400.
 - `methods` — the part methods served; default `['GET']`. Add `'QUERY'` to serve QUERY parts with bodies; only `GET` and `QUERY` may be named (TypeError otherwise).
 - `resolveUrl(url)` — maps public part URLs to internal ones; default identity.
 - `fetch(request)` — injectable upstream fetch; default `globalThis.fetch`.

@@ -19,6 +19,22 @@ export interface RequestPart {
   encoding?: 'base64';
 }
 
+/**
+ * A part as `isUrlAcceptable` sees it: the request part with its body decoded. Whatever wire form
+ * a `QUERY` body arrived in, `body` holds the bytes the upstream will receive.
+ */
+export interface CheckedPart {
+  id?: string | number;
+  url: string;
+  method?: string;
+  headers?: Record<string, string>;
+  /**
+   * A `QUERY` part's body as the bytes sent upstream; absent for a `GET`. To check text or JSON,
+   * decode it, with `new TextDecoder('utf-8', {fatal: true})` to refuse invalid UTF-8.
+   */
+  body?: Uint8Array;
+}
+
 /** A part as it ships in the response envelope. */
 export interface ResultPart {
   id?: string | number;
@@ -47,11 +63,11 @@ export interface PartContext {
 export interface BundlerOptions {
   /**
    * The allow-list — the security boundary. Required; there is no default. `part` is the part
-   * as the client sent it, so a hook can check a `QUERY` part's method. Its `body` is in wire
-   * form: the same content can arrive as an inline value, a string, or base64, and the upstream
-   * receives the same bytes from each, so a hook that checks the body must decode all three.
+   * with its body decoded to the bytes the upstream will receive, so one check covers a body in
+   * any wire form. The body is decoded first: an undecodable one is a synthetic 400, before this
+   * hook runs.
    */
-  isUrlAcceptable: (url: string, request: Request, part: RequestPart) => boolean;
+  isUrlAcceptable: (url: string, request: Request, part: CheckedPart) => boolean;
   /**
    * The part methods served. `QUERY` is opt-in: it widens what the allow-list admits from
    * fetching a URL to sending a body to it. Only `GET` and `QUERY`, the safe reads, may be

@@ -733,41 +733,64 @@ test('bundler: methods admits QUERY parts, which carry their bodies upstream', a
   t.ok(byBody['\x00\x01\x02'], 'base64 decoded to its bytes');
 });
 
-test('bundler: isUrlAcceptable sees the part, before its body is decoded', async t => {
+// a hook that reads the body as the upstream will: one decode, whatever form the body arrived in
+const refusesAdmin = (url, request, part) => {
+  if (!part.body) return true;
+  const query = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(part.body));
+  return query.admin !== true;
+};
+
+test('bundler: isUrlAcceptable sees a QUERY body as the bytes the upstream will receive', async t => {
   const seen = [];
   const calls = [];
   const bundler = createBundler({
     isUrlAcceptable: (url, request, part) => {
-      calls.push(part?.id);
-      return part.method !== 'QUERY' || !url.endsWith('/admin');
+      calls.push(part.id);
+      return refusesAdmin(url, request, part);
     },
     methods: ['GET', 'QUERY'],
     fetch: recordingUpstream(seen)
   });
+  const text = '{"admin":true}';
+  const json = {'content-type': 'application/json'};
   const doc = await (
     await bundler(
       bundleRequest([
-        {id: 'a', url: ORIGIN + '/admin', method: 'QUERY', body: '%%%', encoding: 'base64'},
-        {id: 'g', url: ORIGIN + '/admin'},
-        {id: 'x', url: ORIGIN + '/search', method: 'QUERY', body: '%%%', encoding: 'base64'}
+        {id: 'v', url: ORIGIN + '/q', method: 'QUERY', headers: json, body: {admin: true}},
+        {id: 's', url: ORIGIN + '/q', method: 'QUERY', headers: json, body: text},
+        {
+          id: 'b',
+          url: ORIGIN + '/q',
+          method: 'QUERY',
+          headers: json,
+          body: btoa(text),
+          encoding: 'base64'
+        },
+        {id: 'ok', url: ORIGIN + '/q', method: 'QUERY', headers: json, body: {admin: false}},
+        {id: 'g', url: ORIGIN + '/q'},
+        {id: 'x', url: ORIGIN + '/q', method: 'QUERY', body: '%%%', encoding: 'base64'}
       ])
     )
   ).json();
-  t.deepEqual(calls, ['a', 'g', 'x'], 'the hook gets each part');
   t.deepEqual(
     doc.parts.map(part => [part.id, part.status]),
     [
-      ['a', 403],
+      ['v', 403],
+      ['s', 403],
+      ['b', 403],
+      ['ok', 200],
       ['g', 200],
       ['x', 400]
     ],
-    'refused by the hook before the bad body mattered; a bad body on an accepted URL is a 400'
+    'one check refuses the body in all three forms; an undecodable body is a 400'
   );
-  t.ok(doc.parts[2].synthetic, 'the undecodable body is a synthetic part');
+  t.ok(doc.parts[5].synthetic, 'the undecodable body is a synthetic part');
+  t.deepEqual(calls, ['v', 's', 'b', 'ok', 'g'], 'the hook runs on decoded parts only');
+  // the parts run upstream in parallel, so their order there is not the bundle's
   t.deepEqual(
-    seen.map(one => one.method),
-    ['GET'],
-    'only the GET part went upstream'
+    seen.map(one => one.method + ' ' + one.body).sort(),
+    ['GET null', 'QUERY {"admin":false}'],
+    'only the accepted parts went upstream'
   );
 });
 
@@ -783,13 +806,13 @@ test('bundler: methods may name only GET and QUERY', t => {
   t.ok(createBundler({isUrlAcceptable: accept, methods: ['query']}), 'any case');
 });
 
-test('bundler: one QUERY body in any of its three wire forms reaches the upstream as one text', async t => {
+test('bundler: the hook and the upstream see one QUERY body the same, in any wire form', async t => {
   const seen = [];
   const hookSaw = [];
   const bundler = createBundler({
     isUrlAcceptable: (url, request, part) => {
-      hookSaw.push(typeof part.body);
-      return true;
+      hookSaw.push(part.body instanceof Uint8Array ? new TextDecoder().decode(part.body) : null);
+      return !('encoding' in part);
     },
     methods: ['GET', 'QUERY'],
     fetch: recordingUpstream(seen)
@@ -815,5 +838,9 @@ test('bundler: one QUERY body in any of its three wire forms reaches the upstrea
     [text, text, text],
     'the upstream cannot tell the three apart'
   );
-  t.deepEqual(hookSaw, ['object', 'string', 'string'], 'while the hook sees each in its wire form');
+  t.deepEqual(
+    hookSaw,
+    [text, text, text],
+    'and the hook sees those same bytes, with no encoding left'
+  );
 });

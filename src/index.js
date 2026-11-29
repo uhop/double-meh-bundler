@@ -61,13 +61,16 @@ const notify = (hook, ...args) => {
   } catch {}
 };
 
-// an inline string is text, an inline value is JSON, and base64 is bytes, as in a response part
+const encoder = new TextEncoder();
+
+// an inline string is text, an inline value is JSON, and base64 is bytes, as in a response part;
+// all three decode to the one array of bytes that the allow-list checks and the upstream receives
 const partBody = part => {
   if (part.body == null) return undefined;
   if (part.encoding === 'base64') {
     return Uint8Array.from(atob(String(part.body)), c => c.charCodeAt(0));
   }
-  return typeof part.body === 'string' ? part.body : JSON.stringify(part.body);
+  return encoder.encode(typeof part.body === 'string' ? part.body : JSON.stringify(part.body));
 };
 
 const toBase64 = buffer => {
@@ -123,8 +126,6 @@ export const createBundler = (options = {}) => {
     if (!allowed.has(method)) {
       return synthetic(part, url, 405, 'method not allowed in a part: ' + method);
     }
-    if (!isUrlAcceptable(url, request, part))
-      return synthetic(part, url, 403, 'unacceptable URL: ' + url);
     let payload;
     if (method !== 'GET') {
       try {
@@ -133,6 +134,12 @@ export const createBundler = (options = {}) => {
         return synthetic(part, url, 400, 'undecodable part body');
       }
     }
+    // the allow-list checks the body the upstream will get: one JSON body can arrive in three
+    // wire forms, and a check of any one of them would pass the other two
+    const checked = {...part, body: payload};
+    delete checked.encoding;
+    if (!isUrlAcceptable(url, request, checked))
+      return synthetic(part, url, 403, 'unacceptable URL: ' + url);
     let target;
     try {
       target = new URL(resolveUrl(url), request.url);
